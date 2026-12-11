@@ -141,14 +141,36 @@ class TestAccessor(unittest.TestCase):
         data = {"user__profile__name": "Flat Value"}
         self.assertEqual(Accessor("user__profile__name").resolve(data), "Flat Value")
 
-        # Direct mapping key with None value returns None, not default
-        self.assertIsNone(
-            Accessor("user__name").resolve({"user__name": None}, default="fallback")
+        # Direct mapping key with None value returns default
+        self.assertEqual(
+            Accessor("user__name").resolve({"user__name": None}, default="fallback"),
+            "fallback",
         )
+        self.assertIsNone(Accessor("user__name").resolve({"user__name": None}))
 
     def test_resolve_none_and_falsy_values(self):
-        """Test legitimate None and falsy values are returned accurately."""
-        for value in (None, False, 0, "", [], {}):
+        """Test None returns default while other falsy values are returned accurately."""
+        # None resolves to default (both direct, nested, and from callable)
+        self.assertEqual(
+            Accessor("val").resolve({"val": None}, quiet=True, default="fallback"),
+            "fallback",
+        )
+        self.assertEqual(
+            Accessor("val").resolve({"val": None}, quiet=False, default="fallback"),
+            "fallback",
+        )
+        self.assertIsNone(Accessor("val").resolve({"val": None}, quiet=False))
+        self.assertEqual(
+            Accessor("a__b").resolve({"a": {"b": None}}, quiet=True, default="fallback"),
+            "fallback",
+        )
+        self.assertEqual(
+            Accessor("fn").resolve({"fn": lambda: None}, quiet=True, default="fallback"),
+            "fallback",
+        )
+
+        # Other falsy values are returned as-is, not replaced by default
+        for value in (False, 0, "", [], {}):
             data = {"val": value}
             self.assertEqual(
                 Accessor("val").resolve(data, quiet=True, default="fallback"),
@@ -157,7 +179,12 @@ class TestAccessor(unittest.TestCase):
             self.assertEqual(Accessor("val").resolve(data, quiet=False), value)
 
         # Dict key colliding with dict method (e.g. "items") whose value is None
-        self.assertIsNone(Accessor("items").resolve({"items": None}, default="fallback"))
+        # returns default (not dict.items)
+        self.assertEqual(
+            Accessor("items").resolve({"items": None}, default="fallback"),
+            "fallback",
+        )
+        self.assertIsNone(Accessor("items").resolve({"items": None}))
 
         # Traversing past None fails cleanly
         self.assertEqual(
@@ -254,22 +281,105 @@ class TestAccessor(unittest.TestCase):
         func.do_not_call_in_templates = True
         self.assertIs(Accessor("key").resolve({"key": func}), func)
 
+        called = False
+
         def delete_all():
+            nonlocal called
+            called = True
             return "DELETED"
 
         delete_all.alters_data = True
-        with self.assertRaises(ValueError):
-            Accessor("key").resolve({"key": delete_all}, quiet=True)
+        self.assertIsNone(Accessor("key").resolve({"key": delete_all}, quiet=True))
+        self.assertEqual(
+            Accessor("key").resolve({"key": delete_all}, quiet=True, default="blocked"),
+            "blocked",
+        )
+        self.assertFalse(called)
         with self.assertRaises(ValueError):
             Accessor("key").resolve({"key": delete_all}, quiet=False)
+        self.assertFalse(called)
 
-    def test_resolve_propagates_callable_exceptions(self):
-        """Test that exceptions raised inside user callables are not silently swallowed."""
+    def test_resolve_exception_handling_quiet_and_non_quiet(self):
+        """Test that quiet=True suppresses all exceptions and quiet=False propagates them."""
+        from collections.abc import Mapping
+
+        # 1. User callable raising an exception (both direct mapping key and nested)
         def broken():
             raise RuntimeError("boom")
 
+        self.assertIsNone(Accessor("fn").resolve({"fn": broken}, quiet=True))
+        self.assertEqual(
+            Accessor("fn").resolve({"fn": broken}, quiet=True, default="fallback"),
+            "fallback",
+        )
         with self.assertRaises(RuntimeError):
-            Accessor("fn").resolve({"fn": broken}, quiet=True)
+            Accessor("fn").resolve({"fn": broken}, quiet=False)
+
+        self.assertEqual(
+            Accessor("nested__fn").resolve(
+                {"nested": {"fn": broken}}, quiet=True, default="fallback"
+            ),
+            "fallback",
+        )
+        with self.assertRaises(RuntimeError):
+            Accessor("nested__fn").resolve({"nested": {"fn": broken}}, quiet=False)
+
+        # 2. Property raising an exception
+        class BrokenProp:
+            @property
+            def value(self):
+                raise RuntimeError("property failed")
+
+        self.assertEqual(
+            Accessor("value").resolve(BrokenProp(), quiet=True, default="fallback"),
+            "fallback",
+        )
+        with self.assertRaises(RuntimeError):
+            Accessor("value").resolve(BrokenProp(), quiet=False)
+
+        # 3. Custom __getitem__ raising a non-lookup exception
+        class BrokenSubscript:
+            def __getitem__(self, key):
+                raise RuntimeError("subscript failed")
+
+        self.assertEqual(
+            Accessor("item").resolve(BrokenSubscript(), quiet=True, default="fallback"),
+            "fallback",
+        )
+        with self.assertRaises(RuntimeError):
+            Accessor("item").resolve(BrokenSubscript(), quiet=False)
+
+        # 4. Custom Mapping raising during direct key lookup
+        class BrokenMapping(Mapping):
+            def __contains__(self, key):
+                raise RuntimeError("contains failed")
+
+            def __getitem__(self, key):
+                raise RuntimeError("getitem failed")
+
+            def __iter__(self):
+                return iter(())
+
+            def __len__(self):
+                return 0
+
+        self.assertEqual(
+            Accessor("a__b").resolve(BrokenMapping(), quiet=True, default="fallback"),
+            "fallback",
+        )
+        with self.assertRaises(RuntimeError):
+            Accessor("a__b").resolve(BrokenMapping(), quiet=False)
+
+        # 5. _get_next_object also suppresses errors when quiet=True
+        self.assertIsNone(
+            Accessor("fn")._get_next_object(
+                {"fn": broken}, "fn", call_callable=True, quiet=True
+            )
+        )
+        with self.assertRaises(RuntimeError):
+            Accessor("fn")._get_next_object(
+                {"fn": broken}, "fn", call_callable=True, quiet=False
+            )
 
 
 if __name__ == "__main__":

@@ -157,28 +157,34 @@ class Accessor(str):
     ) -> Any:
         """
         Resolve a single key against ``obj``, returning ``_MISSING`` when not
-        found and ``quiet=True``, or raising ``ValueError`` when ``quiet=False``.
+        found or when an error occurs and ``quiet=True``, or raising when
+        ``quiet=False``.
         """
-        next_obj = self._lookup_key(obj, next_key)
-        resolved_key = next_key
-        if next_obj is _MISSING and "--" in next_key:
-            resolved_key = next_key.replace("--", "__")
-            next_obj = self._lookup_key(obj, resolved_key)
+        try:
+            next_obj = self._lookup_key(obj, next_key)
+            resolved_key = next_key
+            if next_obj is _MISSING and "--" in next_key:
+                resolved_key = next_key.replace("--", "__")
+                next_obj = self._lookup_key(obj, resolved_key)
 
-        if next_obj is _MISSING:
-            if not quiet:
-                raise ValueError(
-                    self.LOOKUP_ERROR_FMT.format(
-                        key=resolved_key, context=obj, accessor=self
+            if next_obj is _MISSING:
+                if not quiet:
+                    raise ValueError(
+                        self.LOOKUP_ERROR_FMT.format(
+                            key=resolved_key, context=obj, accessor=self
+                        )
                     )
-                )
-            return _MISSING
+                return _MISSING
 
-        return self._maybe_call(
-            next_obj,
-            call_callable=call_callable,
-            callable_kwargs=callable_kwargs,
-        )
+            return self._maybe_call(
+                next_obj,
+                call_callable=call_callable,
+                callable_kwargs=callable_kwargs,
+            )
+        except Exception:
+            if quiet:
+                return _MISSING
+            raise
 
     def _get_next_object(
         self,
@@ -202,14 +208,18 @@ class Accessor(str):
             next_key: The key/index/attribute name to look up.
             call_callable: If ``True`` and the resolved object is callable, invoke it.
             callable_kwargs: Keyword arguments to pass when calling a callable.
-            quiet: If ``True``, return ``None`` instead of raising on lookup failure.
+            quiet: If ``True``, suppress exceptions and return ``None`` on error or
+                lookup failure.
 
         Returns:
-            The resolved object, or ``None`` if not found and ``quiet=True``.
+            The resolved object, or ``None`` if an error or lookup failure occurs
+            and ``quiet=True``.
 
         Raises:
             ValueError: When lookup fails and ``quiet=False``, or when a callable
-                has ``alters_data = True``.
+                has ``alters_data = True`` and ``quiet=False``.
+            Exception: Any exception raised during lookup or callable invocation
+                when ``quiet=False``.
         """
         result = self._resolve_next(
             obj=obj,
@@ -284,17 +294,21 @@ class Accessor(str):
             
         Args:
             obj: The object to resolve the accessor path against.
-            quiet: If ``True`` (default), return ``default`` on lookup failure.
-                If ``False``, raise ``ValueError`` on lookup failure.
-            default: The default value to return if lookup fails and ``quiet=True``.
+            quiet: If ``True`` (default), suppress all exceptions during resolution
+                and return ``default``. If ``False``, raise on lookup failure or
+                propagate any exception raised during resolution.
+            default: The default value to return if the resolved value is ``None``,
+                or if resolution fails and ``quiet=True``.
 
         Returns:
-            The resolved value from the accessor path, or ``default`` if not found
+            The resolved value from the accessor path, or ``default`` if the
+            resolved value is ``None`` or if an error or lookup failure occurs
             and ``quiet=True``.
 
         Raises:
             ValueError: If lookup fails and ``quiet=False``, or if an invoked
-                callable has ``alters_data = True``.
+                callable has ``alters_data = True`` and ``quiet=False``.
+            Exception: Any exception raised during resolution when ``quiet=False``.
             
         Example:
             >>> from object_accessor import Accessor
@@ -305,40 +319,46 @@ class Accessor(str):
             >>> print(result)
             Alice
         """
-        if isinstance(obj, Mapping) and self in obj:
-            call_callable = not self.ignore_callable or self.ignore_callable_until_end
-            return self._maybe_call(
-                obj[self],
-                call_callable=call_callable,
-                callable_kwargs=self.callable_kwargs,
-            )
-
-        current = obj
-        keys = self.keys
-        len_keys = len(keys)
-        for i, key in enumerate(keys, start=1):
-            last_key = i == len_keys
-            if last_key:
-                call_callable = (
-                    not self.ignore_callable or self.ignore_callable_until_end
+        try:
+            if isinstance(obj, Mapping) and self in obj:
+                call_callable = not self.ignore_callable or self.ignore_callable_until_end
+                result = self._maybe_call(
+                    obj[self],
+                    call_callable=call_callable,
+                    callable_kwargs=self.callable_kwargs,
                 )
-                kwargs = self.callable_kwargs
-            else:
-                call_callable = (
-                    not self.ignore_callable and not self.ignore_callable_until_end
-                )
-                kwargs = None
+                return default if result is None else result
 
-            current = self._resolve_next(
-                obj=current,
-                next_key=key,
-                call_callable=call_callable,
-                callable_kwargs=kwargs,
-                quiet=quiet,
-            )
-            if current is _MISSING:
+            current = obj
+            keys = self.keys
+            len_keys = len(keys)
+            for i, key in enumerate(keys, start=1):
+                last_key = i == len_keys
+                if last_key:
+                    call_callable = (
+                        not self.ignore_callable or self.ignore_callable_until_end
+                    )
+                    kwargs = self.callable_kwargs
+                else:
+                    call_callable = (
+                        not self.ignore_callable and not self.ignore_callable_until_end
+                    )
+                    kwargs = None
+
+                current = self._resolve_next(
+                    obj=current,
+                    next_key=key,
+                    call_callable=call_callable,
+                    callable_kwargs=kwargs,
+                    quiet=quiet,
+                )
+                if current is _MISSING:
+                    return default
+            return default if current is None else current
+        except Exception:
+            if quiet:
                 return default
-        return current
+            raise
 
 
 A = Accessor

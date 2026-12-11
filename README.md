@@ -139,8 +139,8 @@ Initialize an Accessor instance. When `value` is another `Accessor`, omitted opt
 Resolve the accessor path against the given object. If `obj` is a mapping and the full accessor string is a key in `obj`, that value is returned directly.
 
 - `obj`: The object to resolve the accessor path against
-- `quiet`: If `True` (default), suppress lookup errors and return `default`. If `False`, raise `ValueError` on lookup failure.
-- `default`: Default value to return if lookup fails and `quiet=True`
+- `quiet`: If `True` (default), suppress all exceptions during resolution and return `default`. If `False`, raise `ValueError` on lookup failure or propagate any exception raised during resolution.
+- `default`: Default value to return if the resolved value is `None`, or if resolution fails and `quiet=True`
 
 **`keys`**
 
@@ -149,7 +149,7 @@ Property that returns the split keys of the accessor path as a tuple.
 ### Django Compatibility & Security Notes
 
 - Callables with `do_not_call_in_templates = True` are not invoked.
-- Callables with `alters_data = True` raise `ValueError` rather than being invoked.
+- Callables with `alters_data = True` are never invoked (raising `ValueError` when `quiet=False`, or returning `default` when `quiet=True`).
 - **Security:** Because `Accessor` supports attribute traversal (including dunder attributes via `--`) and automatic callable invocation, do not pass untrusted user input directly to `Accessor(...)`.
 
 ## License
