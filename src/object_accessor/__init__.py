@@ -27,9 +27,7 @@ class Accessor(str):
     DEFAULT_SEPARATOR = "__"
 
     ALTERS_DATA_ERROR_FMT = "Refusing to call {method}() because `.alters_data = True`"
-    LOOKUP_ERROR_FMT = (
-        "Failed lookup for key [{key}] in {context}, when resolving the accessor {accessor}"
-    )
+    LOOKUP_ERROR_FMT = "Failed lookup for key [{key}] in {context}, when resolving the accessor {accessor}"
 
     sep: str
     callable_kwargs: dict[str, Any]
@@ -235,16 +233,16 @@ class Accessor(str):
     def resolve(self, obj: Any, quiet: bool = True, default: Any = None) -> Any:
         """
         Resolve the accessor path against the given object and return the final value.
-        
+
         This method traverses the accessor path (split by the separator '__') step by step,
         applying the appropriate lookup methods for each key in the path. The traversal
         continues until all keys are processed or an error occurs.
-        
+
         Keys that match the pattern ``--`` (double dash patterns) are automatically converted
         to ``__`` format before lookup. This allows for compatibility with Django's 
         QuerySet.values() which returns keys with double underscore prefixes and suffixes,
         as well as "dunder attributes" such as __class__
-        
+
         Example usage:
             >>> from object_accessor import Accessor
             >>> # Simple attribute access
@@ -321,7 +319,9 @@ class Accessor(str):
         """
         try:
             if isinstance(obj, Mapping) and self in obj:
-                call_callable = not self.ignore_callable or self.ignore_callable_until_end
+                call_callable = (
+                    not self.ignore_callable or self.ignore_callable_until_end
+                )
                 result = self._maybe_call(
                     obj[self],
                     call_callable=call_callable,

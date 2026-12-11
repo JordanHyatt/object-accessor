@@ -53,8 +53,12 @@ class TestAccessor(unittest.TestCase):
 
     def test_keys_property(self):
         """Test the keys property returns correct split values."""
-        self.assertEqual(Accessor("user__profile__name").keys, ("user", "profile", "name"))
-        self.assertEqual(Accessor("user.profile.name", sep=".").keys, ("user", "profile", "name"))
+        self.assertEqual(
+            Accessor("user__profile__name").keys, ("user", "profile", "name")
+        )
+        self.assertEqual(
+            Accessor("user.profile.name", sep=".").keys, ("user", "profile", "name")
+        )
         self.assertEqual(Accessor("").keys, ())
 
     def test_get_next_object_dict_access(self):
@@ -70,6 +74,7 @@ class TestAccessor(unittest.TestCase):
 
     def test_get_next_object_attribute_access(self):
         """Test attribute access in _get_next_object."""
+
         class Person:
             def __init__(self):
                 self.name = "John"
@@ -161,11 +166,15 @@ class TestAccessor(unittest.TestCase):
         )
         self.assertIsNone(Accessor("val").resolve({"val": None}, quiet=False))
         self.assertEqual(
-            Accessor("a__b").resolve({"a": {"b": None}}, quiet=True, default="fallback"),
+            Accessor("a__b").resolve(
+                {"a": {"b": None}}, quiet=True, default="fallback"
+            ),
             "fallback",
         )
         self.assertEqual(
-            Accessor("fn").resolve({"fn": lambda: None}, quiet=True, default="fallback"),
+            Accessor("fn").resolve(
+                {"fn": lambda: None}, quiet=True, default="fallback"
+            ),
             "fallback",
         )
 
@@ -196,6 +205,7 @@ class TestAccessor(unittest.TestCase):
 
     def test_resolve_custom_eq_object(self):
         """Test objects whose __eq__ raises (like NumPy arrays / Pandas DataFrames)."""
+
         class AmbiguousEq:
             def __eq__(self, other):
                 raise ValueError("The truth value of an array is ambiguous")
@@ -217,6 +227,7 @@ class TestAccessor(unittest.TestCase):
 
     def test_resolve_dunder_and_double_dash_keys(self):
         """Test -- to __ fallback without breaking literal -- dict keys."""
+
         class Person:
             pass
 
@@ -233,12 +244,15 @@ class TestAccessor(unittest.TestCase):
 
     def test_resolve_callables_and_flags(self):
         """Test callable invocation, ignore_callable, ignore_callable_until_end, and callable_kwargs."""
+
         def get_name():
             return "Callable Name"
 
         data = {"get_name": get_name}
         self.assertEqual(Accessor("get_name").resolve(data), "Callable Name")
-        self.assertIs(Accessor("get_name", ignore_callable=True).resolve(data), get_name)
+        self.assertIs(
+            Accessor("get_name", ignore_callable=True).resolve(data), get_name
+        )
 
         # Chained callables with callable_kwargs passed only to final callable
         class Profile:
@@ -273,6 +287,7 @@ class TestAccessor(unittest.TestCase):
 
     def test_resolve_django_callable_guards(self):
         """Test do_not_call_in_templates and alters_data guards."""
+
         def func():
             return "CALLED"
 
@@ -384,4 +399,3 @@ class TestAccessor(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
