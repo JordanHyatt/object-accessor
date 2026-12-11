@@ -56,11 +56,14 @@ accessor = Accessor("person__name")
 result = accessor.resolve(Address())
 print(result)  # Output: John
 
-#  "Dunder" attributes that conflict with the dunder seperater can be represented as double dash "--"
-
-accessor = Accessor("person__--class--", ignore_callables=True)
+# "Dunder" attributes that conflict with the dunder separator can be represented as double dash "--"
+accessor = Accessor("person__--class--", ignore_callable=True)
 result = accessor.resolve(Address())
 print(result)  # Output: <class '__main__.Person'>
+
+# Concise alias `A`
+from object_accessor import A
+print(A("user__profile__name").resolve(data))  # Output: John
 
 ```
 
@@ -117,31 +120,37 @@ except ValueError as e:
 
 ## API Reference
 
-### Accessor Class
+### Accessor Class (alias: `A`)
 
-**`Accessor(value, sep=DEFAULT_SEPARATOR, callable_kwargs=None, ignore_callable=False, ignore_callable_until_end=False)`**
+**`Accessor(value, sep=None, callable_kwargs=None, ignore_callable=None, ignore_callable_until_end=None)`**
 
-Initialize an Accessor instance.
+Initialize an Accessor instance. When `value` is another `Accessor`, omitted options are inherited from it and explicit arguments override them.
 
-- `value`: The path value to initialize with (string or another Accessor)
-- `sep`: Separator character used to split the accessor path (default: `__`)
-- `callable_kwargs`: Keyword arguments passed when calling callables during resolution
-- `ignore_callable`: If True, callable objects will not be invoked during resolution
-- `ignore_callable_until_end`: If True, callable objects are ignored until the final key in the path
+- `value`: The path value to initialize with (string or another `Accessor`)
+- `sep`: Separator string used to split the accessor path (default: `__`)
+- `callable_kwargs`: Keyword arguments passed when calling the final callable during resolution
+- `ignore_callable`: If `True`, callable objects are not invoked during resolution (default: `False`)
+- `ignore_callable_until_end`: If `True`, intermediate callables are skipped and only the final key is invoked if callable (default: `False`)
 
 ### Methods
 
-**`resolve(obj, quiet=False, default=None)`**
+**`resolve(obj, quiet=True, default=None)`**
 
-Resolve the accessor path against the given object.
+Resolve the accessor path against the given object. If `obj` is a mapping and the full accessor string is a key in `obj`, that value is returned directly.
 
 - `obj`: The object to resolve the accessor path against
-- `quiet`: If True, suppress exceptions and return None on lookup failure
-- `default`: Default value to return if resolution fails and quiet=True
+- `quiet`: If `True` (default), suppress lookup errors and return `default`. If `False`, raise `ValueError` on lookup failure.
+- `default`: Default value to return if lookup fails and `quiet=True`
 
 **`keys`**
 
 Property that returns the split keys of the accessor path as a tuple.
+
+### Django Compatibility & Security Notes
+
+- Callables with `do_not_call_in_templates = True` are not invoked.
+- Callables with `alters_data = True` raise `ValueError` rather than being invoked.
+- **Security:** Because `Accessor` supports attribute traversal (including dunder attributes via `--`) and automatic callable invocation, do not pass untrusted user input directly to `Accessor(...)`.
 
 ## License
 

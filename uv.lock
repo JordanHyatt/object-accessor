@@ -815,7 +815,7 @@ wheels = [
 
 [[package]]
 name = "object-accessor"
-version = "1.0.0"
+version = "0.0.6"
 source = { editable = "." }
 
 [package.dev-dependencies]

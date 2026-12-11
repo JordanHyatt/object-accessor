@@ -1,18 +1,27 @@
-import re, warnings
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+__all__ = ["Accessor", "A"]
+
+_MISSING = object()
+
 
 class Accessor(str):
     """
     A string describing a path from one object to another via attribute/index
-    accesses. For convenience, the class has an alias `.A` to allow for more concise code.
+    accesses. For convenience, the module also provides the alias ``A``.
 
-    Relations are separated by a ``__`` character.
+    Relations are separated by ``__`` by default (configurable via ``sep``).
 
-    To support list-of-dicts from ``QuerySet.values()``, if the context is a dictionary,
-    and the accessor is a key in the dictionary, it is returned right away.
-    
-    Keys that match the pattern ``--`` (double dash pattern) are automatically converted
-    to ``__`` format before lookup. This allows for "Dunder" attributes that conflict with 
-    the dunder seperater can be represented as double dash "--"
+    To support list-of-dicts from ``QuerySet.values()``, if the context is a
+    mapping and the full accessor string is a key in it, that value is
+    returned right away.
+
+    If a key lookup fails and the key contains ``--``, it is retried with
+    ``--`` replaced by ``__``. This allows accessing dunder attributes (such as
+    ``__class__``) or keys containing ``__`` when ``__`` is the separator.
     """
 
     DEFAULT_SEPARATOR = "__"
@@ -22,160 +31,198 @@ class Accessor(str):
         "Failed lookup for key [{key}] in {context}, when resolving the accessor {accessor}"
     )
 
+    sep: str
+    callable_kwargs: dict[str, Any]
+    ignore_callable: bool
+    ignore_callable_until_end: bool
+
+    def __new__(cls, value: str, *args: Any, **kwargs: Any) -> Accessor:
+        return super().__new__(cls, value)
+
     def __init__(
-        self, 
-        value, 
-        sep=DEFAULT_SEPARATOR,
-        callable_kwargs=None, 
-        ignore_callable=False,
-        ignore_callable_until_end=False,
-    ):
+        self,
+        value: str,
+        sep: str | None = None,
+        callable_kwargs: dict[str, Any] | None = None,
+        ignore_callable: bool | None = None,
+        ignore_callable_until_end: bool | None = None,
+    ) -> None:
         """
         Initialize an Accessor instance with a path value and configuration options.
-        
-        The Accessor class represents a path from one object to another via attribute/index
-        accesses. It can be initialized with a string path or another Accessor instance.
-        
-        When initialized with another Accessor instance, it inherits the configuration
-        settings from the source accessor, allowing for easy modification of accessors
-        while preserving their behavior.
-        
-        Example usage:
-            >>> from object_accessor import Accessor
-            
-            >>> # Initialize with a string path
-            >>> accessor = Accessor("user__profile__name")
-            >>> print(accessor)
-            'user__profile__name'
-            
-            >>> # Initialize with custom separator
-            >>> accessor = Accessor("user.profile.name", sep=".")
-            >>> print(accessor.sep)
-            '.'
-            
-            >>> # Initialize with callable kwargs
-            >>> accessor = Accessor("user__get_data", callable_kwargs={"param": "value"})
-            >>> print(accessor.callable_kwargs)
-            {'param': 'value'}
-            
-            >>> # Initialize from another accessor (inherits settings)
-            >>> original = Accessor("user__profile__name", ignore_callable=True)
-            >>> copy = Accessor(original)
-            >>> print(copy.ignore_callable)
-            True
-            
+
+        When initialized with another ``Accessor`` instance, any omitted options
+        are inherited from the source accessor, while explicitly provided options
+        override them.
+
         Args:
-            value: The path value to initialize with. Can be a string or another Accessor instance.
-            sep: The separator character used to split the accessor path. Defaults to '__'.
-            callable_kwargs: Keyword arguments to pass when calling callables during resolution.
-            ignore_callable: If True, callable objects will not be invoked during resolution.
-            ignore_callable_until_end: If True, callable objects are ignored until the final key
-                                      in the accessor path. This is useful for cases where
-                                      you want to call a function at the end of the chain but
-                                      not earlier steps.
+            value: The path value to initialize with (a ``str`` or another ``Accessor``).
+            sep: The separator used to split the accessor path. Defaults to ``'__'``.
+            callable_kwargs: Keyword arguments passed when calling the final callable
+                during resolution.
+            ignore_callable: If ``True``, callable objects are not invoked during
+                resolution (unless ``ignore_callable_until_end=True`` for the final key).
+            ignore_callable_until_end: If ``True``, intermediate callable objects are
+                not invoked, and only the final key is invoked if callable.
 
         Note:
-            - When `ignore_callable` and `ignore_callable_until_end` are both False,
-              callables are invoked only on the final key of the accessor path.
-            - When `ignore_callable` is True, all callable invocations are skipped.
-            - When `ignore_callable_until_end` is True, callables are skipped until the last key
-              in the path, then invoked if callable.
+            - When ``ignore_callable`` and ``ignore_callable_until_end`` are both
+              ``False``, callables are invoked at every step of the path.
+            - When ``ignore_callable`` is ``True`` and ``ignore_callable_until_end``
+              is ``False``, all callable invocations are skipped.
+            - When ``ignore_callable_until_end`` is ``True``, intermediate callables
+              are skipped and only the final key is invoked if callable.
         """
-        self.sep = getattr(value, 'sep', None) or sep
-        self.callable_kwargs = callable_kwargs or getattr(value, "callable_kwargs", None) or {}
-        if isinstance(value, self.__class__):
-            self.ignore_callable = getattr(value, 'ignore_callable')
-            self.ignore_callable_until_end = getattr(value, 'ignore_callable_until_end')
+        is_accessor = isinstance(value, Accessor)
+        if sep is not None:
+            self.sep = sep
+        elif is_accessor:
+            self.sep = value.sep
         else:
+            self.sep = self.DEFAULT_SEPARATOR
+
+        if callable_kwargs is not None:
+            self.callable_kwargs = dict(callable_kwargs)
+        elif is_accessor:
+            self.callable_kwargs = dict(value.callable_kwargs)
+        else:
+            self.callable_kwargs = {}
+
+        if ignore_callable is not None:
             self.ignore_callable = ignore_callable
+        elif is_accessor:
+            self.ignore_callable = value.ignore_callable
+        else:
+            self.ignore_callable = False
+
+        if ignore_callable_until_end is not None:
             self.ignore_callable_until_end = ignore_callable_until_end
+        elif is_accessor:
+            self.ignore_callable_until_end = value.ignore_callable_until_end
+        else:
+            self.ignore_callable_until_end = False
+
         super().__init__()
 
-    def __new__(cls, value, **kwargs):
-        instance = super().__new__(cls, value)
-        return instance
-
     @property
-    def keys(self):
+    def keys(self) -> tuple[str, ...]:
         if self == "":
             return ()
         return tuple(self.split(self.sep))
 
-    def _get_next_object(self, obj, next_key, call_callable=False, callable_kwargs=None, quiet=False):
+    @staticmethod
+    def _lookup_key(obj: Any, key: str) -> Any:
         """
-        Get the next object in the accessor chain by attempting multiple lookup methods.
-        
-        This method tries to resolve the next object in a path by checking:
-        1. Dictionary-style key access (obj[next_key])
-        2. Attribute access (getattr(obj, next_key))
-        3. List index access (obj[int(next_key)])
-        
-        If the lookup fails and quiet=False, a ValueError is raised with context about
-        the failed lookup. If call_callable is True and the resolved object is callable,
-        it will be invoked with the provided callable_kwargs.
-        
-        Keys that match the pattern ``--`` (dunder patterns) are automatically converted
-        to ``__`` format before lookup. This allows for compatibility with Django's 
-        QuerySet.values() which returns keys with double underscore prefixes and suffixes, 
-        as well as "dunder attributes" such as __class__
-        
-        Args:
-            obj: The current object to perform lookups on
-            next_key: The key/index/attribute name to look up
-            call_callable: If True and the resolved object is callable, invoke it
-            callable_kwargs: Keyword arguments to pass when calling a callable
-            quiet: If True, don't raise exceptions on lookup failure
-            
-        Returns:
-            The resolved object or None if not found and quiet=True
-            
-        Raises:
-            ValueError: When lookup fails and quiet=False
+        Attempt to look up ``key`` on ``obj`` via subscript, attribute, or
+        integer index access. Returns ``_MISSING`` if all lookups fail.
         """
-        if obj == None:
-            return obj
-        callable_kwargs = callable_kwargs or {}
-        if '--' in next_key:
-            next_key = next_key.replace('--', '__')
-        # First Try Dictionary lookup
-        try: 
-            next_obj = obj[next_key]
-        except (
-            IndexError,  # list index out of range
-            ValueError,  # invalid literal for int()
-            KeyError,  # dict without `int(bit)` key
-            TypeError,  # unsubscriptable object
-        ):
-            next_obj = None
-        if next_obj == None:
-            # Next try attribute lookup
-            next_obj = getattr(obj, next_key, None)
-        if next_obj == None:
-            # last try list index lookup
-            try: 
-                next_obj = obj[int(next_key)]
-            except (
-                IndexError,  # list index out of range
-                ValueError,  # invalid literal for int()
-                KeyError,  # dict without `int(bit)` key
-                TypeError,  # unsubscriptable object
-            ):
-                next_obj = None
-        if next_obj == None and not quiet:
-            raise ValueError(
-                self.LOOKUP_ERROR_FMT.format(key=next_key, context=obj, accessor=self)
-            )
-        if next_obj == None:
-            return next_obj
-        if call_callable:
-            # NOTE this is a django specific check that prevents reverse fk managers from being called which is almsost never desired 
-            if getattr(next_obj, "do_not_call_in_templates", False):
-                call_callable = False
-        if call_callable and callable(next_obj):
-            return next_obj(**callable_kwargs)
-        return next_obj
+        # 1. Dictionary / mapping / subscript lookup
+        try:
+            return obj[key]
+        except (IndexError, ValueError, KeyError, TypeError):
+            pass
 
-    def resolve(self, obj, quiet=True, default=None):
+        # 2. Attribute lookup
+        attr = getattr(obj, key, _MISSING)
+        if attr is not _MISSING:
+            return attr
+
+        # 3. Sequence integer index lookup
+        try:
+            return obj[int(key)]
+        except (IndexError, ValueError, KeyError, TypeError):
+            return _MISSING
+
+    def _maybe_call(
+        self,
+        obj: Any,
+        call_callable: bool,
+        callable_kwargs: dict[str, Any] | None = None,
+    ) -> Any:
+        if not call_callable or not callable(obj):
+            return obj
+        # Django-specific check preventing reverse FK managers from being called
+        if getattr(obj, "do_not_call_in_templates", False):
+            return obj
+        if getattr(obj, "alters_data", False):
+            raise ValueError(self.ALTERS_DATA_ERROR_FMT.format(method=repr(obj)))
+        return obj(**(callable_kwargs or {}))
+
+    def _resolve_next(
+        self,
+        obj: Any,
+        next_key: str,
+        call_callable: bool = False,
+        callable_kwargs: dict[str, Any] | None = None,
+        quiet: bool = False,
+    ) -> Any:
+        """
+        Resolve a single key against ``obj``, returning ``_MISSING`` when not
+        found and ``quiet=True``, or raising ``ValueError`` when ``quiet=False``.
+        """
+        next_obj = self._lookup_key(obj, next_key)
+        resolved_key = next_key
+        if next_obj is _MISSING and "--" in next_key:
+            resolved_key = next_key.replace("--", "__")
+            next_obj = self._lookup_key(obj, resolved_key)
+
+        if next_obj is _MISSING:
+            if not quiet:
+                raise ValueError(
+                    self.LOOKUP_ERROR_FMT.format(
+                        key=resolved_key, context=obj, accessor=self
+                    )
+                )
+            return _MISSING
+
+        return self._maybe_call(
+            next_obj,
+            call_callable=call_callable,
+            callable_kwargs=callable_kwargs,
+        )
+
+    def _get_next_object(
+        self,
+        obj: Any,
+        next_key: str,
+        call_callable: bool = False,
+        callable_kwargs: dict[str, Any] | None = None,
+        quiet: bool = False,
+    ) -> Any:
+        """
+        Get the next object in the accessor chain by attempting:
+        1. Subscript / mapping key access (``obj[next_key]``)
+        2. Attribute access (``getattr(obj, next_key)``)
+        3. Integer index access (``obj[int(next_key)]``)
+
+        If all lookups fail and ``next_key`` contains ``--``, the lookup is
+        retried with ``--`` replaced by ``__``.
+
+        Args:
+            obj: The current object to perform lookups on.
+            next_key: The key/index/attribute name to look up.
+            call_callable: If ``True`` and the resolved object is callable, invoke it.
+            callable_kwargs: Keyword arguments to pass when calling a callable.
+            quiet: If ``True``, return ``None`` instead of raising on lookup failure.
+
+        Returns:
+            The resolved object, or ``None`` if not found and ``quiet=True``.
+
+        Raises:
+            ValueError: When lookup fails and ``quiet=False``, or when a callable
+                has ``alters_data = True``.
+        """
+        result = self._resolve_next(
+            obj=obj,
+            next_key=next_key,
+            call_callable=call_callable,
+            callable_kwargs=callable_kwargs,
+            quiet=quiet,
+        )
+        if result is _MISSING:
+            return None
+        return result
+
+    def resolve(self, obj: Any, quiet: bool = True, default: Any = None) -> Any:
         """
         Resolve the accessor path against the given object and return the final value.
         
@@ -236,14 +283,18 @@ class Accessor(str):
             'Callable Name'
             
         Args:
-            obj: The object to resolve the accessor path against
-            quiet: If True, suppress exceptions and return None on lookup failure.
-                   If False, raise ValueError on lookup failure.
-            default: The default value to return if resolution fails and quiet=True
-            
+            obj: The object to resolve the accessor path against.
+            quiet: If ``True`` (default), return ``default`` on lookup failure.
+                If ``False``, raise ``ValueError`` on lookup failure.
+            default: The default value to return if lookup fails and ``quiet=True``.
+
         Returns:
-            The resolved value from the accessor path, or None/default if not found
-            and quiet=True, or raises an exception if quiet=False and lookup fails
+            The resolved value from the accessor path, or ``default`` if not found
+            and ``quiet=True``.
+
+        Raises:
+            ValueError: If lookup fails and ``quiet=False``, or if an invoked
+                callable has ``alters_data = True``.
             
         Example:
             >>> from object_accessor import Accessor
@@ -252,24 +303,42 @@ class Accessor(str):
             >>> data = {"user": {"profile": {"name": "Alice"}}}
             >>> result = accessor.resolve(data)
             >>> print(result)
-            'Alice'
+            Alice
         """
+        if isinstance(obj, Mapping) and self in obj:
+            call_callable = not self.ignore_callable or self.ignore_callable_until_end
+            return self._maybe_call(
+                obj[self],
+                call_callable=call_callable,
+                callable_kwargs=self.callable_kwargs,
+            )
+
         current = obj
         keys = self.keys
         len_keys = len(keys)
-        try:
-            for i,key in enumerate(keys, start=1):
-                last_key = i == len_keys
-                if last_key:
-                    call_callable = (not self.ignore_callable or self.ignore_callable_until_end)
-                else:
-                    call_callable = not self.ignore_callable
-                current = self._get_next_object(obj=current, next_key=key, call_callable=call_callable, callable_kwargs=self.callable_kwargs, quiet=quiet)
-                if current is None:
-                    current = default
-                    break
-            return current
-        except Exception:
-            if not quiet:
-                raise
-            return default
+        for i, key in enumerate(keys, start=1):
+            last_key = i == len_keys
+            if last_key:
+                call_callable = (
+                    not self.ignore_callable or self.ignore_callable_until_end
+                )
+                kwargs = self.callable_kwargs
+            else:
+                call_callable = (
+                    not self.ignore_callable and not self.ignore_callable_until_end
+                )
+                kwargs = None
+
+            current = self._resolve_next(
+                obj=current,
+                next_key=key,
+                call_callable=call_callable,
+                callable_kwargs=kwargs,
+                quiet=quiet,
+            )
+            if current is _MISSING:
+                return default
+        return current
+
+
+A = Accessor
